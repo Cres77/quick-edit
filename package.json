@@ -1,7 +1,7 @@
 {
   "name": "quick-edit",
   "productName": "Quick Edit",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Convert images and files, and edit photos. Everything stays on your computer.",
   "main": "main.js",
   "author": "Quick Edit",
