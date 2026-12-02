@@ -1,0 +1,795 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quick Edit</title>
+<script>
+// Library and font locations: bundled files in the desktop app, CDNs on the web.
+{
+  const desk = !!window.quickEditNative, CDN = 'https://cdnjs.cloudflare.com/ajax/libs/', JSD = 'https://cdn.jsdelivr.net/npm/';
+  window.QE_DESKTOP = desk;
+  window.QE_LIBS = desk ? {
+    jszip: 'vendor/jszip.min.js', xlsx: 'vendor/xlsx.full.min.js', pdflib: 'vendor/pdf-lib.min.js', pdfjs: ['vendor/pdf.min.js', 'vendor/pdf.worker.min.js'],
+    mammoth: 'vendor/mammoth.browser.min.js', marked: 'vendor/marked.min.js', turndown: 'vendor/turndown.js', jspdf: 'vendor/jspdf.umd.min.js',
+    heic2any: 'vendor/heic2any.min.js', pako: 'vendor/pako.min.js', utif: 'vendor/UTIF.js'
+  } : {
+    jszip: CDN + 'jszip/3.10.1/jszip.min.js', xlsx: CDN + 'xlsx/0.18.5/xlsx.full.min.js', pdflib: CDN + 'pdf-lib/1.17.1/pdf-lib.min.js',
+    pdfjs: [CDN + 'pdf.js/3.11.174/pdf.min.js', CDN + 'pdf.js/3.11.174/pdf.worker.min.js'], mammoth: CDN + 'mammoth/1.6.0/mammoth.browser.min.js',
+    marked: CDN + 'marked/12.0.2/marked.min.js', turndown: CDN + 'turndown/7.1.2/turndown.min.js', jspdf: CDN + 'jspdf/2.5.1/jspdf.umd.min.js',
+    heic2any: JSD + 'heic2any@0.0.4/dist/heic2any.min.js', pako: CDN + 'pako/2.1.0/pako.min.js', utif: JSD + 'utif@3.1.0/UTIF.js'
+  };
+  document.write(desk ? '<link rel="stylesheet" href="vendor/fonts/fonts.css">'
+    : '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@400;700;800&family=Red+Hat+Text:wght@400;500;700&family=Anton&family=Bebas+Neue&family=Caveat:wght@400;700&family=Pacifico&family=Permanent+Marker&family=Playfair+Display:ital,wght@0,400;0,700;1,400;1,700&family=Roboto+Mono:wght@400;700&display=swap">');
+  if (desk) {
+    // Desktop: saving goes through the system Save dialog.
+    const toBytes = async d => d instanceof Blob ? new Uint8Array(await d.arrayBuffer()) : typeof d === 'string' ? new TextEncoder().encode(d)
+      : d instanceof ArrayBuffer ? new Uint8Array(d) : new Uint8Array(d.buffer, d.byteOffset, d.byteLength);
+    const downloads = {save: async ({filename, data}) => {
+      if (!await window.quickEditNative.save(String(filename), await toBytes(data))) throw {code: 'declined', message: 'Cancelled'};
+      return {status: 'saved'};
+    }};
+    window.claude = {use: async n => n === 'downloads' ? downloads : null};
+  }
+}
+</script>
+<style>
+/* VOICE work tool: quiet, exact, fast
+   IDEA a lab bench: a light-table tray where files go in raw and come out processed
+   PICTURE the conversion queue itself: each image with before/after size bars
+   COLOUR oxford blue band, white panels, magenta for results and savings
+   TYPE Red Hat Display 800 + Red Hat Text
+   LAYOUT laptop: settings column left, queue right; phone: title, queue, settings */
+:root{color-scheme:light dark;--bg:light-dark(#eef1f7,#070f26);--panel:light-dark(#fff,#0f1c3f);--ink:light-dark(#0b1f4b,#e8ecf6);--soft:light-dark(#56648a,#9aa6c6);--line:light-dark(#d5dbe8,#24345e);--band:#0b1f4b;--mag:#e0115f;--magsoft:light-dark(#fbe3ec,#3a1030);--track:light-dark(#e6eaf3,#1a2a52);--on:light-dark(#0b1f4b,#e8ecf6);--onink:light-dark(#fff,#0b1f4b)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 "Red Hat Text",system-ui,sans-serif;overflow-x:clip}
+header{background:var(--band);color:#fff;padding:28px max(5vw,16px) 84px}
+header h1{font:800 clamp(32px,5vw,48px)/1.05 "Red Hat Display",system-ui,sans-serif;letter-spacing:-.02em;margin:0 0 6px}
+header p{margin:0;color:#c3cce4;max-width:62ch}
+main{display:grid;grid-template-columns:320px minmax(0,1fr);gap:20px;max-width:1240px;margin:-60px auto 0;padding:0 max(5vw,16px) 48px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px}
+aside{align-self:start;position:sticky;top:16px;display:grid;gap:18px}
+aside h2,.qhead h2{font:700 18px/1.2 "Red Hat Display",sans-serif;margin:0}
+label.lb{display:block;font-weight:700;font-size:14px;margin-bottom:6px}
+.seg{display:grid;grid-template-columns:repeat(auto-fill,minmax(62px,1fr));gap:6px}
+.seg button{font:700 14px "Red Hat Text",sans-serif;min-height:44px;border:1px solid var(--line);border-radius:9px;background:transparent;color:var(--ink);cursor:pointer}
+.seg button:hover{border-color:var(--ink)}
+.seg button[aria-pressed=true]{background:var(--on);border-color:var(--on);color:var(--onink)}
+.seg button:disabled{opacity:.35;cursor:not-allowed}
+input[type=range]{width:100%;accent-color:var(--mag);height:28px}
+input[type=number],select{font:16px "Red Hat Text",sans-serif;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:9px 10px;width:100%;min-height:44px}
+input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:3px;flex:none}
+input[type=checkbox]{width:20px;height:20px;accent-color:var(--mag);flex:none}
+.row{display:flex;gap:10px;align-items:center}
+.row2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.val{font-variant-numeric:tabular-nums;color:var(--mag);font-weight:700}
+.hint{font-size:13px;color:var(--soft);margin:6px 0 0}
+.hint:empty{display:none}
+button:focus-visible,input:focus-visible,select:focus-visible,.drop:focus-visible{outline:3px solid var(--mag);outline-offset:2px}
+.btn{font:700 15px "Red Hat Text",sans-serif;min-height:44px;padding:0 18px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer;white-space:nowrap}
+.btn:hover{border-color:var(--ink)}
+.btn.pri{background:var(--mag);border-color:var(--mag);color:#fff}
+.btn.pri:hover{filter:brightness(1.08)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.drop{border:2px dashed var(--line);border-radius:12px;padding:22px;text-align:center;cursor:pointer;transition:background .15s,border-color .15s}
+.drop.over{border-color:var(--mag);background:var(--magsoft)}
+.drop strong{display:block;font-size:17px}
+.drop span{font-size:14px;color:var(--soft)}
+.qhead{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin:20px 0 4px}
+.tot{font-size:14px;color:var(--soft)}
+.tot b{color:var(--mag)}
+ul.q{list-style:none;margin:0;padding:0}
+.item{display:grid;grid-template-columns:72px minmax(0,1fr) auto;gap:14px;align-items:center;padding:14px 0;border-top:1px solid var(--line)}
+.thumb{width:72px;height:72px;border-radius:8px;object-fit:cover;background:repeating-conic-gradient(var(--track) 0 25%,transparent 0 50%) 0 0/14px 14px;border:1px solid var(--line)}
+.nm{font-weight:700;overflow-wrap:anywhere;line-height:1.3}
+.meta{font-size:13px;color:var(--soft);margin:2px 0 6px}
+.meta b{color:var(--mag)}
+.bars{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:3px 8px;align-items:center;font-size:13px}
+.bars i{display:block;height:8px;border-radius:4px;background:var(--soft);opacity:.45}
+.bars i.o{background:var(--mag);opacity:1}
+.bars .n{white-space:nowrap;font-variant-numeric:tabular-nums;text-align:right}
+.chg{font-weight:700;white-space:nowrap;font-size:14px}
+.chg.up{color:var(--soft)}
+.chg.dn{color:var(--mag)}
+.acts{display:flex;flex-direction:column;gap:6px;align-items:stretch}
+.x{background:none;border:0;color:var(--soft);font:13px "Red Hat Text",sans-serif;cursor:pointer;min-height:32px}
+.x:hover{color:var(--ink)}
+.empty{padding:28px 0 8px;text-align:center;color:var(--soft)}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-size:14px;opacity:0;pointer-events:none;transition:opacity .2s;max-width:calc(100% - 32px)}
+.toast.on{opacity:1}
+.info{font-size:13px;color:var(--soft);margin:8px 0 0}
+details{font-size:14px;color:var(--soft)}
+details summary{cursor:pointer;font-weight:700;color:var(--ink);min-height:32px}
+.fmts{width:100%;border-collapse:collapse;font-size:13px}
+.fmts td{padding:4px 6px 4px 0;border-top:1px solid var(--line);vertical-align:top}
+.fmts td:first-child{font-weight:700;color:var(--ink);white-space:nowrap}
+[hidden]{display:none!important}
+.tabs{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 18px}
+.tabs a{display:inline-flex;align-items:center;min-height:40px;padding:0 16px;border-radius:999px;border:1px solid rgba(255,255,255,.3);color:#d9dff0;text-decoration:none;font-weight:700;font-size:15px}
+.brand{display:inline-flex;align-items:center;margin-right:10px;color:#fff;font:800 20px/1 "Red Hat Display",sans-serif;letter-spacing:-.01em}
+.edEmpty{margin:auto;display:grid;gap:10px;justify-items:center;text-align:center;padding:40px 28px;border:2px dashed var(--line);border-radius:14px;background:var(--panel);max-width:440px}
+.edEmpty strong{font:700 21px/1.2 "Red Hat Display",sans-serif}
+.edEmpty span{color:var(--soft);font-size:15px}
+.rail button:disabled,.ptabs button:disabled{opacity:.35;cursor:not-allowed}
+.tabs a:hover{border-color:#fff;color:#fff}
+.tabs a[aria-current=page]{background:#fff;border-color:#fff;color:#0b1f4b}
+.tabs a:focus-visible{outline:3px solid var(--mag);outline-offset:2px}
+main.ed{grid-template-columns:84px minmax(0,1fr) 330px;max-width:1440px}
+.rail{display:flex;flex-direction:column;gap:4px;padding:8px;align-self:start;position:sticky;top:16px}
+.rail button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:60px;padding:6px 2px;border:0;border-radius:10px;background:none;color:var(--ink);font:500 13px/1.2 "Red Hat Text",sans-serif;cursor:pointer}
+.rail button svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.rail button:hover{background:var(--track)}
+.rail button[aria-pressed=true]{background:var(--on);color:var(--onink)}
+.rail button:focus-visible{outline:3px solid var(--mag);outline-offset:2px}
+.tools{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px;align-items:center;container-type:inline-size}
+@container (max-width:640px){#edTop .tb span{display:none}#edTop .tb{padding:0 11px}}
+.tools .sp{flex:1}
+.tb{display:inline-flex;align-items:center;justify-content:center;gap:6px;font:700 14px "Red Hat Text",sans-serif;min-height:44px;min-width:44px;padding:0 12px;border:1px solid var(--line);border-radius:9px;background:transparent;color:var(--ink);cursor:pointer;white-space:nowrap;user-select:none}
+.tb:hover{border-color:var(--ink)}
+.tb svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.tb[aria-pressed=true],.tb.pri{background:var(--on);border-color:var(--on);color:var(--onink)}
+.tb.mag{background:var(--mag);border-color:var(--mag);color:#fff}
+.tb:disabled{opacity:.35;cursor:not-allowed}
+.tb:focus-visible{outline:3px solid var(--mag);outline-offset:2px}
+.zl{font-variant-numeric:tabular-nums;min-width:64px}
+.stage{display:flex;overflow:auto;height:min(72vh,820px);min-height:340px;padding:16px;border-radius:10px;background:repeating-conic-gradient(var(--track) 0 25%,transparent 0 50%) 0 0/20px 20px;touch-action:none;user-select:none;-webkit-user-select:none}
+.stage.over{outline:3px dashed var(--mag);outline-offset:-3px}
+#cv{display:block;margin:auto;flex:none;box-shadow:0 2px 10px rgba(7,15,38,.3);touch-action:none}
+.ptabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;background:var(--track);padding:4px;border-radius:10px}
+.ptabs button{min-height:40px;border:0;border-radius:7px;background:none;color:var(--ink);font:700 14px "Red Hat Text",sans-serif;cursor:pointer}
+.ptabs button[aria-selected=true]{background:var(--panel);box-shadow:0 1px 3px rgba(7,15,38,.2)}
+.ptabs button:focus-visible{outline:3px solid var(--mag);outline-offset:1px}
+.ppane{display:grid;gap:14px;align-content:start}
+.ppane h3{font:700 16px/1.2 "Red Hat Display",sans-serif;margin:0}
+.fld{display:grid;gap:6px}
+.fld>span,.fld>label{font-weight:700;font-size:14px}
+.fld textarea{font:16px/1.4 "Red Hat Text",sans-serif;min-height:76px;border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--panel);color:var(--ink);resize:vertical;width:100%}
+.colr{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.colr button{width:28px;height:28px;border-radius:50%;border:2px solid var(--line);cursor:pointer;padding:0}
+.colr button:focus-visible{outline:3px solid var(--mag);outline-offset:2px}
+.chk{display:flex;gap:10px;align-items:center;font-size:14px;font-weight:700;min-height:32px;cursor:pointer}
+.looks{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.look{border:0;background:none;padding:0;cursor:pointer;color:var(--ink);font:500 13px/1.3 "Red Hat Text",sans-serif;text-align:center}
+.look img{display:block;width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px;border:3px solid transparent;margin-bottom:3px;background:var(--track)}
+.look[aria-pressed=true]{font-weight:700}
+.look[aria-pressed=true] img{border-color:var(--mag)}
+.look:focus-visible{outline:3px solid var(--mag);outline-offset:2px;border-radius:8px}
+.sl{display:grid;grid-template-columns:96px minmax(0,1fr) 40px;gap:8px;align-items:center;font-size:14px}
+.sl output{text-align:right;font-variant-numeric:tabular-nums;color:var(--soft)}
+.sl output.on{color:var(--mag);font-weight:700}
+.between{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.ed aside .btn{width:100%}
+.btns{display:grid;gap:8px}
+.ll{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.ll li{display:grid;grid-template-columns:30px minmax(0,1fr) auto;gap:8px;align-items:center;padding:4px 4px 4px 10px;border:1px solid var(--line);border-radius:9px;cursor:pointer}
+.ll li.on{border-color:var(--mag);background:var(--magsoft)}
+.ll li.off .nm2{opacity:.45}
+.ll .ic{font:800 12px "Red Hat Display",sans-serif;color:var(--soft);text-align:center}
+.ll .nm2{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}
+.ib{width:36px;height:36px;border:0;background:none;color:var(--soft);border-radius:7px;cursor:pointer;display:inline-grid;place-items:center}
+.ib:hover{color:var(--ink);background:var(--track)}
+.ib svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.note{font-size:13px;color:var(--soft);background:var(--track);border-radius:8px;padding:8px 10px;margin:0}
+.ftype{width:72px;height:72px;border-radius:10px;display:grid;place-items:center;color:#fff;font:800 15px "Red Hat Display",sans-serif;letter-spacing:.02em}
+pre.pv{max-height:220px;overflow:auto;font:13px/1.45 ui-monospace,Consolas,monospace;background:var(--track);padding:10px;border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0 0}
+.item select{max-width:260px;min-height:40px;padding:6px 8px;font-size:15px}
+@media(max-width:1060px){main.ed{grid-template-columns:minmax(0,1fr) 320px}.rail{grid-column:1/-1;flex-direction:row;overflow-x:auto;position:static}.rail button{min-width:70px;flex:none}}
+@media(max-width:820px){main,main.ed{grid-template-columns:minmax(0,1fr)}aside{position:static;order:2}}
+@media(max-width:600px){.stage{height:56vh;min-height:260px;padding:10px}}
+@media(max-width:480px){.item{grid-template-columns:56px minmax(0,1fr)}.thumb{width:56px;height:56px}.acts{grid-column:1/-1;flex-direction:row}.acts .btn{flex:1}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <nav class="tabs" aria-label="Tools">
+    <span class="brand">Quick Edit</span>
+    <a href="#convert" id="t-convert">Image converter</a>
+    <a href="#files" id="t-files">File converter</a>
+    <a href="#edit" id="t-edit">Photo editor</a>
+  </nav>
+  <h1 id="hTitle">Image converter</h1>
+  <p id="hSub">Convert, resize and compress images between ten formats, HEIC and TIFF photos included. Everything happens in your browser; nothing is uploaded.</p>
+</header>
+<main id="v-convert">
+  <aside class="panel" aria-label="Settings">
+    <h2>Output settings</h2>
+    <div>
+      <label class="lb" id="fmtL">Convert to</label>
+      <div class="seg" role="group" aria-labelledby="fmtL" id="fmt"></div>
+      <p class="hint" id="fmtHint"></p>
+    </div>
+    <div id="qWrap">
+      <label class="lb" for="qual">Quality <span class="val" id="qualV"></span></label>
+      <input type="range" id="qual" min="10" max="100" step="1">
+      <p class="hint">Lower quality gives smaller files. 75–85 is a good balance for photos.</p>
+    </div>
+    <div id="ditherWrap">
+      <label class="row" for="dither" style="font-size:14px;font-weight:700"><input type="checkbox" id="dither"> Dither colours</label>
+      <p class="hint">GIF holds 256 colours. Dithering smooths photos and gradients; turn it off for logos and flat art.</p>
+    </div>
+    <div>
+      <label class="lb" for="mode">Resize</label>
+      <select id="mode">
+        <option value="none">Keep original size</option>
+        <option value="scale">Scale by percent</option>
+        <option value="fit">Fit inside a box</option>
+      </select>
+    </div>
+    <div id="scaleWrap">
+      <label class="lb" for="scale">Scale <span class="val" id="scaleV"></span></label>
+      <input type="range" id="scale" min="5" max="200" step="5">
+    </div>
+    <div id="fitWrap" class="row2">
+      <div><label class="lb" for="mw">Max width</label><input type="number" id="mw" min="1" max="16000" inputmode="numeric"></div>
+      <div><label class="lb" for="mh">Max height</label><input type="number" id="mh" min="1" max="16000" inputmode="numeric"></div>
+    </div>
+    <div id="bgWrap">
+      <label class="lb" for="bg">Background for transparent areas</label>
+      <div class="row"><input type="color" id="bg"><span class="hint" style="margin:0" id="bgHint"></span></div>
+    </div>
+    <button type="button" class="btn" id="reset">Reset settings</button>
+    <details>
+      <summary>What each format is for</summary>
+      <table class="fmts"><tbody id="fmtTable"></tbody></table>
+    </details>
+  </aside>
+
+  <section class="panel" aria-label="Images">
+    <div class="drop" id="drop" tabindex="0" role="button" aria-label="Add images: drop files here or press to choose">
+      <strong>Drop images here, paste, or click to choose</strong>
+      <span>PNG, JPEG, WebP, AVIF, GIF, BMP, ICO, SVG, TIFF and HEIC/HEIF</span>
+      <input type="file" id="file" accept="image/*,.heic,.heif,.tif,.tiff,.ico,.bmp,.avif,.svg" multiple hidden>
+    </div>
+    <div class="qhead">
+      <h2 id="qTitle">Queue</h2>
+      <div class="row" style="flex-wrap:wrap">
+        <span class="tot" id="tot"></span>
+        <button type="button" class="btn" id="clear">Clear</button>
+        <button type="button" class="btn pri" id="all">Save all as .zip</button>
+      </div>
+    </div>
+    <ul class="q" id="q"></ul>
+  </section>
+</main>
+
+<main id="v-files" hidden>
+  <aside class="panel" aria-label="Supported conversions">
+    <h2>What it converts</h2>
+    <table class="fmts"><tbody id="fcTable"></tbody></table>
+    <p class="hint">Word and PDF output keeps headings, paragraphs, lists and tables, not exact page layout. PDFs use standard fonts, so letters outside Western European alphabets may not show.</p>
+  </aside>
+  <section class="panel" aria-label="Files">
+    <div class="drop" id="fcDrop" tabindex="0" role="button" aria-label="Add files: drop files here or press to choose">
+      <strong>Drop files here, paste, or click to choose</strong>
+      <span>Word, PDF, Excel, CSV, JSON, Markdown, HTML, text and images</span>
+      <input type="file" id="fcFile" multiple hidden>
+    </div>
+    <div class="qhead">
+      <h2 id="fcTitle">Files</h2>
+      <div class="row" style="flex-wrap:wrap">
+        <button type="button" class="btn" id="fcMerge" hidden>Merge PDFs</button>
+        <button type="button" class="btn" id="fcImgPdf" hidden>Images to one PDF</button>
+        <button type="button" class="btn" id="fcClear">Clear</button>
+        <button type="button" class="btn pri" id="fcAll">Save all as .zip</button>
+      </div>
+    </div>
+    <ul class="q" id="fcQ"></ul>
+  </section>
+</main>
+
+<main id="v-edit" class="ed" hidden>
+  <nav class="panel rail" id="rail" aria-label="Editing tools">
+    <button type="button" data-tool="move" title="Move and select (V)"><svg viewBox="0 0 24 24"><path d="M5 3l14 8-6 2-2 6z"/></svg>Move</button>
+    <button type="button" data-tool="crop" title="Crop (C)"><svg viewBox="0 0 24 24"><path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/></svg>Crop</button>
+    <button type="button" data-tool="text" title="Text (T)"><svg viewBox="0 0 24 24"><path d="M4 7V4h16v3M9 20h6M12 4v16"/></svg>Text</button>
+    <button type="button" data-tool="draw" title="Draw (B)"><svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>Draw</button>
+    <button type="button" data-tool="shape" title="Shapes, arrows and bubbles (U)"><svg viewBox="0 0 24 24"><path d="M4 20 14 10M14 10h-5M14 10v5"/><rect x="13" y="3" width="8" height="6" rx="2"/></svg>Shapes</button>
+    <button type="button" data-tool="image" title="Add an image on top (I)"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/></svg>Image</button>
+    <button type="button" data-tool="cutout" title="Remove background (K)"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M5 21c1-4 4-6 7-6s6 2 7 6"/><path d="M2 2l20 20" stroke-dasharray="2 3"/></svg>Cut out</button>
+    <button type="button" data-tool="retouch" title="Retouch: remove watermarks and objects, clone, blur (J)"><svg viewBox="0 0 24 24"><path d="m14 4 6 6-9 9H5v-6z"/><path d="M5 19h14"/></svg>Retouch</button>
+  </nav>
+  <section class="panel" aria-label="Photo">
+    <div class="tools" id="edTop">
+      <button type="button" class="tb" id="eOpen" title="Open a new photo"><svg viewBox="0 0 24 24"><path d="M4 20h16M12 4v12M7 9l5-5 5 5"/></svg><span>Open</span></button>
+      <button type="button" class="tb" id="eUndo" aria-label="Undo" title="Undo (Ctrl+Z)"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
+      <button type="button" class="tb" id="eRedo" aria-label="Redo" title="Redo (Ctrl+Shift+Z)"><svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg></button>
+      <button type="button" class="tb" id="eRotL" aria-label="Rotate left" title="Rotate left"><svg viewBox="0 0 24 24"><path d="M3 4v6h6"/><path d="M3.5 15a9 9 0 1 0 2.1-9.4L3 10"/></svg></button>
+      <button type="button" class="tb" id="eRotR" aria-label="Rotate right" title="Rotate right"><svg viewBox="0 0 24 24"><path d="M21 4v6h-6"/><path d="M20.5 15a9 9 0 1 1-2.1-9.4L21 10"/></svg></button>
+      <button type="button" class="tb" id="eFlipH" aria-label="Mirror" title="Mirror left to right"><svg viewBox="0 0 24 24"><path d="M12 3v18"/><path d="M8 7 3 12l5 5V7zM16 7l5 5-5 5V7z"/></svg></button>
+      <button type="button" class="tb" id="eFlipV" aria-label="Flip upside down" title="Flip upside down"><svg viewBox="0 0 24 24"><path d="M3 12h18"/><path d="M7 8l5-5 5 5H7zM7 16l5 5 5-5H7z"/></svg></button>
+      <span class="sp"></span>
+      <button type="button" class="tb" id="eZoomOut" aria-label="Zoom out" title="Zoom out (Ctrl+scroll)"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4M8 11h6"/></svg></button>
+      <button type="button" class="tb zl" id="eZoom" title="Fit to screen">Fit</button>
+      <button type="button" class="tb" id="eZoomIn" aria-label="Zoom in" title="Zoom in (Ctrl+scroll)"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4M8 11h6M11 8v6"/></svg></button>
+      <button type="button" class="tb" id="eCompare" title="Hold to see the photo without edits"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg><span>Compare</span></button>
+    </div>
+    <div class="stage" id="stage"><div class="edEmpty" id="edEmpty"><strong>Open a photo to start editing</strong><span>Drop it here or paste it. JPEG, PNG, WebP, HEIC, TIFF and more.</span><button type="button" class="btn pri" id="edEmptyOpen">Choose a photo</button></div><canvas id="cv" hidden width="1" height="1" aria-label="Photo being edited" role="img" tabindex="0"></canvas></div>
+    <p class="info" id="edInfo"></p>
+    <input type="file" id="edFile" accept="image/*,.heic,.heif,.tif,.tiff" hidden>
+    <input type="file" id="edAddImg" accept="image/*,.heic,.heif,.tif,.tiff,.svg" hidden>
+  </section>
+  <aside class="panel" aria-label="Edit options">
+    <div class="ptabs" role="tablist" aria-label="Panels">
+      <button type="button" role="tab" data-pane="pTool" id="tabTool">Tool</button>
+      <button type="button" role="tab" data-pane="pAdjust">Adjust</button>
+      <button type="button" role="tab" data-pane="pLayers" id="tabLayers">Layers</button>
+      <button type="button" role="tab" data-pane="pSave">Save</button>
+    </div>
+    <div class="ppane" id="pTool" role="tabpanel"></div>
+    <div class="ppane" id="pAdjust" role="tabpanel" hidden>
+      <div>
+        <label class="lb" id="looksL">Looks</label>
+        <div class="looks" id="looks" role="group" aria-labelledby="looksL"></div>
+      </div>
+      <div>
+        <div class="between"><label class="lb" style="margin:0">Light and colour</label><button type="button" class="x" id="adjReset">Reset sliders</button></div>
+        <div id="sliders" style="display:grid;gap:2px"></div>
+        <p class="hint">Adjustments change the photo, not text, drawings or added images. Double-click a slider to reset it.</p>
+      </div>
+    </div>
+    <div class="ppane" id="pLayers" role="tabpanel" hidden>
+      <div class="between"><h3>Layers</h3><span class="hint" style="margin:0">Top of the list is in front</span></div>
+      <ul class="ll" id="layerList"></ul>
+      <div class="fld">
+        <span>Background behind the photo</span>
+        <div class="colr" id="bgFill"></div>
+        <p class="hint" style="margin:0">Shows through where the background was removed.</p>
+      </div>
+      <button type="button" class="btn" id="eReset">Start over from the original</button>
+    </div>
+    <div class="ppane" id="pSave" role="tabpanel" hidden>
+      <div>
+        <label class="lb" id="edFmtL">Save as</label>
+        <div class="seg" role="group" aria-labelledby="edFmtL" id="edFmt"></div>
+        <p class="hint" id="edFmtHint"></p>
+      </div>
+      <div id="edQWrap">
+        <label class="lb" for="edQ">Quality <span class="val" id="edQV"></span></label>
+        <input type="range" id="edQ" min="10" max="100" step="1">
+      </div>
+      <div>
+        <label class="lb" for="edScale">Size</label>
+        <select id="edScale"><option value="1">Full size</option><option value="0.75">75%</option><option value="0.5">50%</option><option value="0.25">25%</option></select>
+        <p class="hint" id="edSizeHint"></p>
+      </div>
+      <div class="btns">
+        <button type="button" class="btn pri" id="edSave">Save photo</button>
+        <button type="button" class="btn" id="edToConv">Send to image converter for other formats</button>
+      </div>
+    </div>
+  </aside>
+</main>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>document.write('<script src="' + QE_LIBS.jszip + '"><\/script>');</script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const probe = t => { const c = document.createElement('canvas'); c.width = c.height = 1; return c.toDataURL(t).startsWith('data:' + t); };
+
+// Output formats. zip: this viewer won't download that extension directly, so it is wrapped in a .zip.
+const F = {
+  png:  {label:'PNG',  ext:'png',  mime:'image/png',  native:true, use:'Lossless, keeps transparency. Screenshots, graphics, logos.'},
+  jpeg: {label:'JPEG', ext:'jpg',  mime:'image/jpeg', native:true, q:true, flat:true, use:'Small photos that open everywhere. No transparency.'},
+  webp: {label:'WebP', ext:'webp', mime:'image/webp', native:true, q:true, use:'Smaller than JPEG and PNG for the web; keeps transparency.'},
+  avif: {label:'AVIF', ext:'avif', mime:'image/avif', native:true, q:true, zip:true, use:'Smallest modern web format. Your browser must be able to create it.'},
+  gif:  {label:'GIF',  ext:'gif',  mime:'image/gif',  dither:true, use:'256 colours, on/off transparency. Old-school graphics and chat apps.'},
+  bmp:  {label:'BMP',  ext:'bmp',  mime:'image/bmp',  flat:true, zip:true, use:'Uncompressed 24-bit bitmap for old Windows software.'},
+  ico:  {label:'ICO',  ext:'ico',  mime:'image/x-icon', zip:true, use:'Windows and website icons. Capped at 256 × 256.'},
+  tiff: {label:'TIFF', ext:'tiff', mime:'image/tiff', zip:true, use:'Uncompressed RGBA for print and photo editing software.'},
+  svg:  {label:'SVG',  ext:'svg',  mime:'image/svg+xml', use:'The picture embedded in an SVG file. It stays pixels, not traced vectors.'},
+  pdf:  {label:'PDF',  ext:'pdf',  mime:'application/pdf', q:true, flat:true, use:'One page per image, sized to the picture.'}
+};
+const ok = {webp: probe('image/webp'), avif: probe('image/avif')};
+
+const DEF = {fmt:ok.webp ? 'webp' : 'png', q:82, mode:'none', scale:50, mw:1920, mh:1080, bg:'#ffffff', dither:true};
+let S = {...DEF};
+try { Object.assign(S, JSON.parse(localStorage.getItem('imgconv') || '{}')); } catch (e) {}
+if (!F[S.fmt] || ok[S.fmt] === false) S.fmt = DEF.fmt;
+const persist = () => { try { localStorage.setItem('imgconv', JSON.stringify(S)); } catch (e) {} };
+let items = [], nextId = 1, dl = null;
+
+const fmtBytes = b => b < 1024 ? b + ' B' : b < 1048576 ? (b / 1024).toFixed(1) + ' KB' : (b / 1048576).toFixed(2) + ' MB';
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let tt;
+const toast = m => { const t = $('toast'); t.textContent = m; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 3200); };
+
+$('fmt').innerHTML = Object.entries(F).map(([k, f]) => `<button type="button" data-f="${k}" ${ok[k] === false ? 'disabled title="Your browser cannot create this format"' : ''}>${f.label}</button>`).join('');
+$('fmtTable').innerHTML = Object.values(F).map(f => `<tr><td>${f.label}</td><td>${f.use}</td></tr>`).join('');
+
+// ---------- library loading (only when a HEIC or TIFF arrives) ----------
+const libs = {};
+const loadScript = src => libs[src] || (libs[src] = new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => { delete libs[src]; rej(new Error('Could not load the decoder')); }; document.head.appendChild(s); }));
+
+// ---------- decoding ----------
+const extOf = n => (n.match(/\.([^.]+)$/) || [, ''])[1].toLowerCase();
+async function decodeNative(blob) {
+  if (blob.type !== 'image/svg+xml' && 'createImageBitmap' in window) {
+    try { return await createImageBitmap(blob); } catch (e) {}
+  }
+  return new Promise((res, rej) => {
+    const url = URL.createObjectURL(blob), im = new Image();
+    im.onload = () => res(im);
+    im.onerror = () => { URL.revokeObjectURL(url); rej(new Error('unreadable')); };
+    im.src = url;
+  });
+}
+async function decode(blob, name) {
+  const e = extOf(name), t = blob.type;
+  if (/hei[cf]/.test(t) || e === 'heic' || e === 'heif') {
+    try { return {img: await decodeNative(blob)}; } catch (er) {}
+    await loadScript(QE_LIBS.heic2any);
+    let png = await window.heic2any({blob, toType: 'image/png'});
+    if (Array.isArray(png)) png = png[0];
+    return {img: await decodeNative(png), preview: png};
+  }
+  if (/tiff/.test(t) || e === 'tif' || e === 'tiff') {
+    try { return {img: await decodeNative(blob)}; } catch (er) {}
+    await loadScript(QE_LIBS.pako);
+    await loadScript(QE_LIBS.utif);
+    const buf = await blob.arrayBuffer(), ifds = UTIF.decode(buf);
+    const page = ifds.find(p => p.t256) || ifds[0];
+    UTIF.decodeImage(buf, page, ifds);
+    const rgba = UTIF.toRGBA8(page), c = document.createElement('canvas');
+    c.width = page.width; c.height = page.height;
+    c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(rgba.buffer, rgba.byteOffset, rgba.length), page.width, page.height), 0, 0);
+    const png = await new Promise(r => c.toBlob(r, 'image/png'));
+    return {img: c, preview: png};
+  }
+  return {img: await decodeNative(blob)};
+}
+
+// ---------- encoders ----------
+function bytesLE(arr, pos, v, n) { for (let i = 0; i < n; i++) arr[pos + i] = (v >>> (8 * i)) & 255; }
+
+function encodeBMP(d) {
+  const {width: w, height: h, data} = d, row = (w * 3 + 3) & ~3, size = 54 + row * h, b = new Uint8Array(size);
+  b[0] = 66; b[1] = 77; bytesLE(b, 2, size, 4); bytesLE(b, 10, 54, 4); bytesLE(b, 14, 40, 4);
+  bytesLE(b, 18, w, 4); bytesLE(b, 22, h, 4); bytesLE(b, 26, 1, 2); bytesLE(b, 28, 24, 2); bytesLE(b, 34, row * h, 4);
+  bytesLE(b, 38, 2835, 4); bytesLE(b, 42, 2835, 4);
+  for (let y = 0; y < h; y++) {
+    let o = 54 + (h - 1 - y) * row, s = y * w * 4;
+    for (let x = 0; x < w; x++, s += 4) { b[o++] = data[s + 2]; b[o++] = data[s + 1]; b[o++] = data[s]; }
+  }
+  return b;
+}
+
+function encodeTIFF(d) {
+  const {width: w, height: h, data} = d, tags = 11, ifd = 8, bps = ifd + 2 + tags * 12 + 4, px = bps + 8;
+  const b = new Uint8Array(px + w * h * 4), dv = new DataView(b.buffer);
+  b.set([73, 73, 42, 0]); dv.setUint32(4, ifd, true); dv.setUint16(ifd, tags, true);
+  const T = [[256, 4, 1, w], [257, 4, 1, h], [258, 3, 4, bps], [259, 3, 1, 1], [262, 3, 1, 2], [273, 4, 1, px],
+             [277, 3, 1, 4], [278, 4, 1, h], [279, 4, 1, w * h * 4], [284, 3, 1, 1], [338, 3, 1, 2]];
+  T.forEach(([tag, type, count, val], i) => {
+    const o = ifd + 2 + i * 12; dv.setUint16(o, tag, true); dv.setUint16(o + 2, type, true); dv.setUint32(o + 4, count, true);
+    if (type === 3 && count === 1) dv.setUint16(o + 8, val, true); else dv.setUint32(o + 8, val, true);
+  });
+  for (let i = 0; i < 4; i++) dv.setUint16(bps + i * 2, 8, true);
+  b.set(data, px);
+  return b;
+}
+
+async function encodeICO(canvas) {
+  const png = new Uint8Array(await (await new Promise(r => canvas.toBlob(r, 'image/png'))).arrayBuffer());
+  const b = new Uint8Array(22 + png.length);
+  bytesLE(b, 2, 1, 2); bytesLE(b, 4, 1, 2);
+  b[6] = canvas.width >= 256 ? 0 : canvas.width; b[7] = canvas.height >= 256 ? 0 : canvas.height;
+  bytesLE(b, 10, 1, 2); bytesLE(b, 12, 32, 2); bytesLE(b, 14, png.length, 4); bytesLE(b, 18, 22, 4);
+  b.set(png, 22);
+  return b;
+}
+
+async function encodeSVG(canvas) {
+  const url = canvas.toDataURL('image/png'), w = canvas.width, h = canvas.height;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><image width="${w}" height="${h}" href="${url}"/></svg>`;
+}
+
+async function encodePDF(canvas, q) {
+  const jpg = new Uint8Array(await (await new Promise(r => canvas.toBlob(r, 'image/jpeg', q))).arrayBuffer());
+  const w = canvas.width, h = canvas.height, pw = +(w * 0.75).toFixed(2), ph = +(h * 0.75).toFixed(2);
+  const enc = new TextEncoder(), parts = [], offs = [];
+  let len = 0;
+  const push = x => { const u = typeof x === 'string' ? enc.encode(x) : x; parts.push(u); len += u.length; };
+  const obj = (n, body) => { offs[n] = len; push(`${n} 0 obj\n`); body(); push('\nendobj\n'); };
+  const content = `q ${pw} 0 0 ${ph} 0 0 cm /Im0 Do Q`;
+  push('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n');
+  obj(1, () => push('<< /Type /Catalog /Pages 2 0 R >>'));
+  obj(2, () => push('<< /Type /Pages /Kids [3 0 R] /Count 1 >>'));
+  obj(3, () => push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pw} ${ph}] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>`));
+  obj(4, () => { push(`<< /Type /XObject /Subtype /Image /Width ${w} /Height ${h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpg.length} >>\nstream\n`); push(jpg); push('\nendstream'); });
+  obj(5, () => push(`<< /Length ${content.length} >>\nstream\n${content}\nendstream`));
+  const xref = len;
+  push(`xref\n0 6\n0000000000 65535 f \n${offs.slice(1).map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('')}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  return new Blob(parts, {type: 'application/pdf'});
+}
+
+// GIF: median-cut palette, optional Floyd–Steinberg dithering, LZW
+function medianCut(px, n) {
+  const info = a => { let lo = [255, 255, 255], hi = [0, 0, 0];
+    for (const c of a) { const ch = [c >> 16 & 255, c >> 8 & 255, c & 255]; for (let k = 0; k < 3; k++) { if (ch[k] < lo[k]) lo[k] = ch[k]; if (ch[k] > hi[k]) hi[k] = ch[k]; } }
+    const r = hi.map((v, k) => v - lo[k]), c = r.indexOf(Math.max(...r)); return {a, v: r[c], c}; };
+  const boxes = [info(px)];
+  while (boxes.length < n) {
+    let bi = -1, best = 0;
+    boxes.forEach((b, i) => { if (b.a.length > 1 && b.v > best) { best = b.v; bi = i; } });
+    if (bi < 0) break;
+    const b = boxes[bi], sh = [16, 8, 0][b.c], s = b.a.slice().sort((x, y) => (x >> sh & 255) - (y >> sh & 255)), m = s.length >> 1;
+    boxes.splice(bi, 1, info(s.subarray(0, m)), info(s.subarray(m)));
+  }
+  return boxes.map(({a}) => { let r = 0, g = 0, bl = 0; for (const c of a) { r += c >> 16 & 255; g += c >> 8 & 255; bl += c & 255; } const l = a.length || 1; return [Math.round(r / l), Math.round(g / l), Math.round(bl / l)]; });
+}
+
+function lzw(ix, min) {
+  const out = [], clear = 1 << min, eoi = clear + 1;
+  let cur = 0, bits = 0, size = min + 1, next = eoi + 1, dict = new Map();
+  const emit = c => { cur |= c << bits; bits += size; while (bits >= 8) { out.push(cur & 255); cur >>>= 8; bits -= 8; } };
+  emit(clear);
+  let pre = ix[0];
+  for (let i = 1; i < ix.length; i++) {
+    const k = ix[i], key = pre << 8 | k, v = dict.get(key);
+    if (v !== undefined) { pre = v; continue; }
+    emit(pre);
+    if (next < 4096) { dict.set(key, next++); if (next > (1 << size) && size < 12) size++; }
+    else { emit(clear); dict = new Map(); size = min + 1; next = eoi + 1; }
+    pre = k;
+  }
+  emit(pre); emit(eoi);
+  if (bits > 0) out.push(cur & 255);
+  return out;
+}
+
+function encodeGIF(d, dither) {
+  const {width: w, height: h, data} = d, N = w * h;
+  let trans = false;
+  for (let i = 3; i < data.length; i += 4) if (data[i] < 128) { trans = true; break; }
+  const step = Math.max(1, Math.floor(N / 60000)), sample = [];
+  for (let i = 0; i < N; i += step) if (data[i * 4 + 3] >= 128) sample.push(data[i * 4] << 16 | data[i * 4 + 1] << 8 | data[i * 4 + 2]);
+  const pal = sample.length ? medianCut(Uint32Array.from(sample), trans ? 255 : 256) : [[0, 0, 0]];
+  const ti = pal.length;
+  if (trans) pal.push([0, 0, 0]);
+  let bitsN = 1; while ((1 << bitsN) < pal.length) bitsN++;
+  const cache = new Int16Array(32768).fill(-1);
+  const near = (r, g, b) => {
+    const key = (r >> 3) << 10 | (g >> 3) << 5 | (b >> 3);
+    if (cache[key] >= 0) return cache[key];
+    let bi = 0, bd = 1e9;
+    for (let i = 0; i < ti; i++) { const p = pal[i], dd = (p[0] - r) ** 2 + (p[1] - g) ** 2 + (p[2] - b) ** 2; if (dd < bd) { bd = dd; bi = i; } }
+    return cache[key] = bi;
+  };
+  const ix = new Uint8Array(N), err = dither ? new Float32Array(N * 3) : null;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const p = y * w + x, s = p * 4;
+    if (trans && data[s + 3] < 128) { ix[p] = ti; continue; }
+    let r = data[s], g = data[s + 1], b = data[s + 2];
+    if (err) { r = Math.max(0, Math.min(255, r + err[p * 3])); g = Math.max(0, Math.min(255, g + err[p * 3 + 1])); b = Math.max(0, Math.min(255, b + err[p * 3 + 2])); }
+    const k = near(r | 0, g | 0, b | 0); ix[p] = k;
+    if (err) {
+      const e = [r - pal[k][0], g - pal[k][1], b - pal[k][2]];
+      const spread = (dx, dy, f) => { const xx = x + dx, yy = y + dy; if (xx < 0 || xx >= w || yy >= h) return; const q = (yy * w + xx) * 3; err[q] += e[0] * f; err[q + 1] += e[1] * f; err[q + 2] += e[2] * f; };
+      spread(1, 0, 7 / 16); spread(-1, 1, 3 / 16); spread(0, 1, 5 / 16); spread(1, 1, 1 / 16);
+    }
+  }
+  const out = [71, 73, 70, 56, 57, 97, w & 255, w >> 8, h & 255, h >> 8, 0xF0 | (bitsN - 1), 0, 0];
+  for (let i = 0; i < (1 << bitsN); i++) { const p = pal[i] || [0, 0, 0]; out.push(p[0], p[1], p[2]); }
+  if (trans) out.push(0x21, 0xF9, 4, 1, 0, 0, ti, 0);
+  out.push(0x2C, 0, 0, 0, 0, w & 255, w >> 8, h & 255, h >> 8, 0);
+  const min = Math.max(2, bitsN), code = lzw(ix, min);
+  out.push(min);
+  for (let i = 0; i < code.length; i += 255) { const c = code.slice(i, i + 255); out.push(c.length, ...c); }
+  out.push(0, 0x3B);
+  return Uint8Array.from(out);
+}
+
+// ---------- pipeline ----------
+function target(w, h) {
+  let k = 1;
+  if (S.mode === 'scale') k = S.scale / 100;
+  if (S.mode === 'fit') k = Math.min(1, (S.mw || w) / w, (S.mh || h) / h);
+  let tw = Math.max(1, Math.round(w * k)), th = Math.max(1, Math.round(h * k));
+  if (S.fmt === 'ico' && (tw > 256 || th > 256)) { const c = 256 / Math.max(tw, th); tw = Math.max(1, Math.round(tw * c)); th = Math.max(1, Math.round(th * c)); }
+  return [tw, th];
+}
+
+async function convert(it) {
+  const f = F[S.fmt], w = it.img.naturalWidth || it.img.width, h = it.img.naturalHeight || it.img.height;
+  const [tw, th] = target(w, h);
+  const c = document.createElement('canvas'); c.width = tw; c.height = th;
+  const x = c.getContext('2d', {willReadFrequently: !f.native});
+  x.imageSmoothingQuality = 'high';
+  if (f.flat) { x.fillStyle = S.bg; x.fillRect(0, 0, tw, th); }
+  x.drawImage(it.img, 0, 0, tw, th);
+  const q = S.q / 100;
+  let out;
+  if (f.native) out = await new Promise(r => c.toBlob(r, f.mime, q));
+  else if (S.fmt === 'gif') out = encodeGIF(x.getImageData(0, 0, tw, th), S.dither);
+  else if (S.fmt === 'bmp') out = encodeBMP(x.getImageData(0, 0, tw, th));
+  else if (S.fmt === 'tiff') out = encodeTIFF(x.getImageData(0, 0, tw, th));
+  else if (S.fmt === 'ico') out = await encodeICO(c);
+  else if (S.fmt === 'svg') out = await encodeSVG(c);
+  else if (S.fmt === 'pdf') out = await encodePDF(c, q);
+  if (!out || (out instanceof Blob && out.type && out.type !== f.mime && f.native)) throw new Error('This browser cannot create ' + f.label);
+  it.out = out instanceof Blob ? out : new Blob([out], {type: f.mime});
+  it.ow = tw; it.oh = th; it.err = null; it.of = S.fmt;
+}
+
+let job = 0;
+async function convertAll() {
+  const my = ++job;
+  for (const it of items) {
+    if (my !== job) return;
+    it.out = null; render();
+    await new Promise(r => setTimeout(r));
+    if (my !== job) return;
+    try { await convert(it); } catch (e) { it.err = e.message; it.out = null; }
+    render();
+  }
+}
+
+const outName = it => it.name.replace(/\.[^.]+$/, '') + '.' + F[S.fmt].ext;
+
+function syncUI() {
+  const f = F[S.fmt];
+  document.querySelectorAll('#fmt button').forEach(b => b.setAttribute('aria-pressed', b.dataset.f === S.fmt));
+  $('fmtHint').textContent = ((f.zip && !window.QE_DESKTOP) ? `This viewer can't download .${f.ext} files directly, so each one is saved inside a .zip. ` : '') + (S.fmt === 'ico' ? 'Icons are capped at 256 × 256.' : S.fmt === 'svg' ? 'The image is embedded in the SVG; it is not traced into vectors.' : '');
+  $('qual').value = S.q; $('qualV').textContent = S.q;
+  $('qWrap').style.display = f.q ? '' : 'none';
+  $('ditherWrap').style.display = f.dither ? '' : 'none';
+  $('dither').checked = S.dither;
+  $('bgWrap').style.display = f.flat ? '' : 'none';
+  $('bgHint').textContent = `${f.label} has no transparency, so see-through pixels get this colour.`;
+  $('mode').value = S.mode;
+  $('scaleWrap').style.display = S.mode === 'scale' ? '' : 'none';
+  $('fitWrap').style.display = S.mode === 'fit' ? '' : 'none';
+  $('scale').value = S.scale; $('scaleV').textContent = S.scale + '%';
+  $('mw').value = S.mw; $('mh').value = S.mh; $('bg').value = S.bg;
+}
+
+function render() {
+  const f = F[S.fmt], q = $('q');
+  if (!items.length) q.innerHTML = '<li class="empty">No images yet. Add some above to start converting.</li>';
+  else q.innerHTML = items.map(it => {
+    const max = Math.max(it.size, it.out ? it.out.size : 0) || 1;
+    const ch = it.out ? Math.round((it.out.size / it.size - 1) * 100) : 0;
+    const chTxt = ch < 0 ? `${-ch}% smaller` : ch === 0 ? 'same size' : `${ch}% larger`;
+    const w = it.img.naturalWidth || it.img.width, h = it.img.naturalHeight || it.img.height;
+    return `<li class="item">
+      <img class="thumb" src="${it.thumb}" alt="">
+      <div>
+        <div class="nm">${esc(it.name)}</div>
+        <div class="meta">${w} × ${h} ${esc(it.type)}${it.out ? ` → ${it.ow} × ${it.oh} ${f.label}` : ''}${it.err ? ' · <b>' + esc(it.err) + '</b>' : ''}</div>
+        <div class="bars">
+          <span>Before</span><i style="width:${it.size / max * 100}%"></i><span class="n">${fmtBytes(it.size)}</span>
+          <span>After</span><i class="o" style="width:${it.out ? it.out.size / max * 100 : 0}%"></i><span class="n">${it.out ? fmtBytes(it.out.size) : it.err ? '–' : 'Working…'}</span>
+        </div>
+        ${it.out ? `<div class="chg ${ch < 0 ? 'dn' : 'up'}">${chTxt}</div>` : ''}
+      </div>
+      <div class="acts">
+        <button type="button" class="btn pri" data-save="${it.id}" ${it.out && dl ? '' : 'disabled'}>Save .${f.ext}${(f.zip && !window.QE_DESKTOP) ? ' (zip)' : ''}</button>
+        <div class="row" style="justify-content:center;gap:14px"><button type="button" class="x" data-edit="${it.id}">Edit</button><button type="button" class="x" data-rm="${it.id}">Remove</button></div>
+      </div>
+    </li>`;
+  }).join('');
+  const done = items.filter(i => i.out);
+  const a = done.reduce((s, i) => s + i.size, 0), b = done.reduce((s, i) => s + i.out.size, 0);
+  $('tot').innerHTML = done.length ? `${done.length} image${done.length > 1 ? 's' : ''}: ${fmtBytes(a)} → <b>${fmtBytes(b)}</b>` : '';
+  $('qTitle').textContent = items.length ? `Queue (${items.length})` : 'Queue';
+  $('all').disabled = !dl || !done.length || !window.JSZip;
+  $('clear').disabled = !items.length;
+}
+
+async function addBlob(blob, name) {
+  const e = extOf(name);
+  if (/^(heic|heif|tif|tiff)$/.test(e) || /hei[cf]|tiff/.test(blob.type)) toast(`Opening ${name}…`);
+  try {
+    const {img, preview} = await decode(blob, name);
+    const type = (blob.type.split('/')[1] || e || 'image').toUpperCase().replace('SVG+XML', 'SVG').replace('X-ICON', 'ICO').replace('VND.MICROSOFT.ICON', 'ICO');
+    const it = {id: nextId++, name, size: blob.size, type, img, src: preview || blob, thumb: URL.createObjectURL(preview || blob)};
+    items.push(it); render();
+    try { await convert(it); } catch (er) { it.err = er.message; }
+    render();
+  } catch (er) { toast(`Couldn't open ${name}: this file isn't an image the converter can read.`); }
+}
+
+const IMG_EXT = /^(png|jpe?g|jfif|webp|gif|bmp|svg|avif|ico|cur|tiff?|heic|heif|apng)$/;
+async function addFiles(files) {
+  const list = [...files].filter(f => f.type.startsWith('image/') || IMG_EXT.test(extOf(f.name)));
+  if (!list.length) { toast('Those files are not images.'); return; }
+  for (const f of list) await addBlob(f, f.name);
+}
+
+async function zipOf(list) {
+  const z = new JSZip(), used = {};
+  for (const it of list) {
+    let n = outName(it);
+    if (used[n]) n = n.replace(/(\.[^.]+)$/, `-${++used[n]}$1`); else used[n] = 1;
+    z.file(n, it.out);
+  }
+  return z.generateAsync({type: 'blob'});
+}
+
+async function saveOne(it) {
+  if (!dl || !it.out) return;
+  const f = F[S.fmt];
+  try {
+    if ((f.zip && !window.QE_DESKTOP)) { await dl.save({filename: outName(it).replace(/\.[^.]+$/, '') + `-${f.ext}.zip`, data: await zipOf([it])}); toast(`Saved ${outName(it)} inside a zip`); }
+    else { await dl.save({filename: outName(it), data: it.out}); toast('Saved ' + outName(it)); }
+  } catch (e) { if (e && e.code !== 'declined') toast('Could not save: ' + (e.message || e.code)); }
+}
+
+async function saveAll() {
+  const done = items.filter(i => i.out);
+  if (!dl || !done.length) return;
+  $('all').disabled = true; $('all').textContent = 'Zipping…';
+  try { await dl.save({filename: `converted-${F[S.fmt].ext}.zip`, data: await zipOf(done)}); toast(`Saved ${done.length} image${done.length > 1 ? 's' : ''} as a zip`); }
+  catch (e) { if (e && e.code !== 'declined') toast('Could not save: ' + (e.message || e.code)); }
+  $('all').textContent = 'Save all as .zip'; render();
+}
+
+// ---------- events ----------
+const set = (k, v) => { S[k] = v; persist(); syncUI(); convertAll(); };
+$('fmt').addEventListener('click', e => { const b = e.target.closest('button[data-f]'); if (b && !b.disabled) set('fmt', b.dataset.f); });
+let qt;
+const slide = (k, lbl, suf) => e => { S[k] = +e.target.value; $(lbl).textContent = S[k] + suf; clearTimeout(qt); qt = setTimeout(() => { persist(); convertAll(); }, 200); };
+$('qual').addEventListener('input', slide('q', 'qualV', ''));
+$('scale').addEventListener('input', slide('scale', 'scaleV', '%'));
+$('dither').addEventListener('change', e => set('dither', e.target.checked));
+$('mode').addEventListener('change', e => set('mode', e.target.value));
+$('mw').addEventListener('change', e => set('mw', Math.max(1, +e.target.value || DEF.mw)));
+$('mh').addEventListener('change', e => set('mh', Math.max(1, +e.target.value || DEF.mh)));
+$('bg').addEventListener('change', e => set('bg', e.target.value));
+$('reset').addEventListener('click', () => { S = {...DEF}; persist(); syncUI(); convertAll(); });
+const drop = $('drop'), file = $('file');
+drop.addEventListener('click', () => file.click());
+drop.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); file.click(); } });
+file.addEventListener('change', () => { addFiles(file.files); file.value = ''; });
+['dragenter', 'dragover'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add('over'); }));
+['dragleave', 'drop'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.remove('over'); }));
+drop.addEventListener('drop', e => { e.stopPropagation(); addFiles(e.dataTransfer.files); });
+const onConv = () => !document.body.dataset.view || document.body.dataset.view === 'convert';
+document.addEventListener('dragover', e => e.preventDefault());
+document.addEventListener('drop', e => { e.preventDefault(); if (onConv()) addFiles(e.dataTransfer.files); });
+document.addEventListener('paste', e => { const f = [...(e.clipboardData?.files || [])]; if (f.length && onConv()) addFiles(f); });
+$('q').addEventListener('click', e => {
+  const s = e.target.closest('[data-save]'), r = e.target.closest('[data-rm]'), ed = e.target.closest('[data-edit]');
+  if (s) saveOne(items.find(i => i.id == s.dataset.save));
+  if (ed && window.editorOpen) { const it = items.find(i => i.id == ed.dataset.edit); if (it) window.editorOpen(it.src, it.name); }
+  if (r) { const i = items.findIndex(x => x.id == r.dataset.rm); if (i > -1) { URL.revokeObjectURL(items[i].thumb); items.splice(i, 1); render(); } }
+});
+$('clear').addEventListener('click', () => { items.forEach(i => URL.revokeObjectURL(i.thumb)); items = []; render(); });
+$('all').addEventListener('click', saveAll);
+
+syncUI(); render();
+if (window.claude && window.claude.use) window.claude.use('downloads').then(d => { dl = d; render(); }).catch(() => {});
+
+// shared with the photo editor
+window.convDecode = decode;
+window.convAdd = (blob, name) => addBlob(blob, name);
+window.appToast = toast;
+
+// two views, routed on #convert and #edit
+const HERE = window.QE_DESKTOP ? ['Everything stays on your computer; nothing is uploaded.', 'Nothing leaves your computer.', 'Your photo never leaves your computer.']
+  : ['Everything happens in your browser; nothing is uploaded.', 'All in your browser.', 'Your photo never leaves your browser.'];
+const VIEWS = {
+  convert: ['Image converter', 'Convert, resize and compress images between ten formats, HEIC and TIFF photos included. ' + HERE[0]],
+  files: ['File converter', 'Turn documents, spreadsheets and PDFs into other formats: Word, PDF, Markdown, HTML, CSV, Excel and JSON. Merge and split PDFs, or make one PDF from images. ' + HERE[1]],
+  edit: ['Photo editor', 'Cut out backgrounds, remove watermarks, add text, arrows, bubbles, drawings and images, and fix light and colour. ' + HERE[2]]
+};
+function route() {
+  const v = {'#edit': 'edit', '#files': 'files'}[location.hash] || 'convert';
+  document.body.dataset.view = v;
+  for (const k in VIEWS) { $('v-' + k).hidden = k !== v; if (k === v) $('t-' + k).setAttribute('aria-current', 'page'); else $('t-' + k).removeAttribute('aria-current'); }
+  $('hTitle').textContent = VIEWS[v][0]; $('hSub').textContent = VIEWS[v][1];
+  window.dispatchEvent(new CustomEvent('viewchange', {detail: v}));
+}
+window.addEventListener('hashchange', route);
+route();
+}
+</script>
+<script src="filec.js"></script>
+<script src="editor.js"></script>
+</body>
+</html>
