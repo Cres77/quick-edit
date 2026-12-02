@@ -6,6 +6,11 @@
   "main": "main.js",
   "author": "Quick Edit",
   "private": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Cres77/quick-edit.git"
+  },
+  "homepage": "https://github.com/Cres77/quick-edit",
   "scripts": {
     "vendor": "node scripts/copy-vendor.js",
     "icon": "node scripts/make-icon.js",
